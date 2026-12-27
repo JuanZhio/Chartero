@@ -58,11 +58,22 @@ const mockItems = new Map<number, any>([
     },
 };
 
-const { AttachmentRecord } = await import('../src/bootstrap/modules/history/data');
+const { AttachmentRecord, parseHistoryNoteContent } = await import('../src/bootstrap/modules/history/data');
 const { recordPagePeriod, recordScrollProgress } = await import('../src/bootstrap/modules/history/storage');
 const { buildReadingEvents } = await import('../src/bootstrap/modules/history/event');
 const { createReadingKernelSnapshot } = await import('../src/bootstrap/modules/history/kernel');
 const { buildReadingSessionsFromEvents } = await import('../src/bootstrap/modules/history/session');
+
+assert.deepEqual(parseHistoryNoteContent('chartero#plain-key\n{"pages":{}}', 'chartero'), {
+    key: 'plain-key',
+    data: { pages: {} },
+});
+assert.deepEqual(parseHistoryNoteContent('chartero#html-key\n<p>{"pages":{}}</p>', 'chartero'), {
+    key: 'html-key',
+    data: { pages: {} },
+});
+assert.equal(parseHistoryNoteContent('chartero#broken-key\n<p>{broken}</p>', 'chartero'), null);
+assert.equal(parseHistoryNoteContent('another#plain-key\n{"pages":{}}', 'chartero'), null);
 
 const pdfRecord = new AttachmentRecord(4);
 recordPagePeriod({

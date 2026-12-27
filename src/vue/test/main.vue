@@ -17,7 +17,11 @@ export default {
     data() {
         return {
             theme: DarkUnicaTheme,
-            selectedItems: fetchSync('ZoteroPane.getCollectionTreeRow().ref.getChildItems(true)') as number[],
+            selectedItems: fetchSync(`(
+                typeof ZoteroPane.getCollectionTreeRows == 'function'
+                    ? ZoteroPane.getCollectionTreeRows()[0]
+                    : ZoteroPane.getCollectionTreeRow()
+            )?.ref?.getChildItems?.(true) ?? []`) as number[],
         };
     },
     computed: {

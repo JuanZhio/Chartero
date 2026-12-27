@@ -29,8 +29,9 @@ jobs:
                   cache: npm
 
             - run: npm ci --registry=https://registry.npmjs.org/
-            - run: npx tsc -p src/bootstrap/tsconfig.json --noEmit
-            - run: npx tsc -p src/worker/tsconfig.json --noEmit
+            - run: npm run lint
+            - run: npm run typecheck
+            - run: npm test
             - run: npm run build-dev
 
             - name: Upload development build

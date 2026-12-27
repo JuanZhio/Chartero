@@ -1,16 +1,23 @@
 import {
-    UITool,
+    BasicTool,
     ExtraFieldTool,
     MenuManager,
     PatchHelper,
-    BasicTool,
+    UITool,
     unregister,
 } from 'zotero-plugin-toolkit';
 import { config, name as packageName } from '../../package.json';
-import ReadingHistory from './modules/history/history';
-import { onAddonLoad, onHistoryRecord, onItemSelect, onMainWindowLoad } from './events';
-import { WorkerManager } from './modules/utils';
+import {
+    onAddonLoad,
+    onHistoryRecord,
+    onLibraryViewLoad,
+    onLibraryViewUnload,
+    onMainWindowLoad,
+    unregisterLibraryViewListeners,
+} from './events';
 import { G } from './modules/global';
+import ReadingHistory from './modules/history/history';
+import { saveTextFile, WorkerManager } from './modules/utils';
 
 type DefaultPrefs = Omit<typeof config.defaultSettings, 'excludedTags' | 'excludedTagPatterns'> & {
     excludedTags: number[];
@@ -123,6 +130,22 @@ export default class Addon extends BasicTool {
         }
     }
 
+    initLibraryView(win: _ZoteroTypes.MainWindow, libraryView: object) {
+        if (this.initialized) onLibraryViewLoad(win, libraryView);
+        else {
+            this.scheduleInit();
+            win.setTimeout(() => onLibraryViewLoad(win, libraryView), 0);
+        }
+    }
+
+    unloadLibraryView(libraryView: object) {
+        onLibraryViewUnload(libraryView);
+    }
+
+    saveTextFile(title: string, suggestedName: string, content: string, extension: 'json' | 'csv') {
+        return saveTextFile(title, suggestedName, content, extension);
+    }
+
     private scheduleInit() {
         if (this.initialized || this.initTimer) return;
         const win = Zotero.getMainWindow();
@@ -152,8 +175,7 @@ export default class Addon extends BasicTool {
         this.listeners.forEach(({ target, type, listener }) =>
             target?.deref()?.removeEventListener(type, listener as EventListener),
         );
-        if (this.initialized)
-            (Zotero.getActiveZoteroPane().itemsView as any).onSelect.removeListener(onItemSelect);
+        unregisterLibraryViewListeners();
         await this._worker?.close();
         unregister(this);
     }

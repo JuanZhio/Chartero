@@ -18,27 +18,28 @@ import 'highcharts/modules/drilldown';
 import Dashboards from '@highcharts/dashboards';
 import DataGrid from '@highcharts/dashboards/datagrid';
 import LayoutModule from '@highcharts/dashboards/modules/layout';
+
 LayoutModule(Dashboards);
 Dashboards.HighchartsPlugin.custom.connectHighcharts(Highcharts);
 Dashboards.GridPlugin.custom.connectGrid(DataGrid);
 Dashboards.PluginHandler.addPlugin(Dashboards.HighchartsPlugin);
 Dashboards.PluginHandler.addPlugin(Dashboards.GridPlugin);
 
+import { MessagePlugin } from 'tdesign-vue-next';
 import { copySVG2JPG, saveSVG } from '../../bootstrap/modules/utils';
 import { viewItemsInLib } from './utils';
 import * as zh_CN from './zh_CN.json';
-import { MessagePlugin } from 'tdesign-vue-next';
 
 let infoFlag = false;
-if (['zh-CN', 'zh-TW', 'ja-JP'].includes(navigator.language))
-    Highcharts.setOptions(zh_CN as unknown as Highcharts.Options);
+const appLocale = addon.getGlobal('Zotero').locale || navigator.language;
+if (/^(zh-CN|zh-Hans|zh-SG)$/i.test(appLocale)) Highcharts.setOptions(zh_CN as unknown as Highcharts.Options);
 Highcharts.setOptions({
     accessibility: { enabled: false },
     time: {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         useUTC: false,
     },
-    lang: { locale: navigator.language },
+    lang: { locale: appLocale },
     title: { text: undefined },
     // tooltip: { outside: true },
     chart: {

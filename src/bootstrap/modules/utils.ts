@@ -36,6 +36,26 @@ export async function saveSVG(svg: string) {
     }
 }
 
+export async function saveTextFile(
+    title: string,
+    suggestedName: string,
+    content: string,
+    extension: 'json' | 'csv',
+) {
+    const result = await new FilePickerHelper(
+        title,
+        'save',
+        [[`${extension.toUpperCase()} (*.${extension})`, `*.${extension}`]],
+        suggestedName,
+    ).open();
+    if (!result) return false;
+
+    const path = result.toLowerCase().endsWith(`.${extension}`) ? result : `${result}.${extension}`,
+        File = addon.getGlobal('FileUtils').File;
+    await addon.getGlobal('Zotero').File.putContentsAsync(new File(path), content);
+    return true;
+}
+
 export function showMessage(msg: string, icon: string) {
     const Notification = addon.getGlobal('Notification');
     new Notification('Chartero', {

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="und">
 
 <head>
   <meta charset="UTF-8">
@@ -60,12 +60,33 @@
 <body>
   <div id="app"></div>
   <script type="module">
-    import { createApp } from 'vue';
-    import App from './main.vue';
     import 'tdesign-vue-next/es/style/index.css';
-    createApp(App).mount('#app');
+
+    async function waitForAddon() {
+      for (let i = 0; i < 100; i++) {
+        if (globalThis.addon) return globalThis.addon;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      throw new Error('Chartero addon is not available in dashboard iframe');
+    }
+
+    async function mountCharteroDashboard() {
+      const pendingMessages = [];
+      const queueMessage = event => pendingMessages.push(event.data);
+      addEventListener('message', queueMessage);
+      const charteroAddon = await waitForAddon();
+      globalThis.Zotero = charteroAddon.getGlobal('Zotero');
+      document.documentElement.lang = globalThis.Zotero.locale || navigator.language;
+      const [{ createApp }, { default: App }] = await Promise.all([
+        import('vue'),
+        import('./main.vue'),
+      ]);
+      createApp(App).mount('#app');
+      removeEventListener('message', queueMessage);
+      for (const data of pendingMessages) dispatchEvent(new MessageEvent('message', { data }));
+    }
+    mountCharteroDashboard();
   </script>
-  <script>Zotero = addon.getGlobal('Zotero');</script>
 </body>
 
 </html>

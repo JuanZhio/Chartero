@@ -26,12 +26,12 @@ export const patchedZoteroSearch = ((origin: Zotero.Search['search']) =>
 export function protectData(event: string, ids: number[] | string[]) {
     if (!addon.history.cacheLoaded || __dev__) return;
     const restore = (item: Zotero.DataObject) => {
-        Zotero.debug(addon.locale.history.deletingItem);
-        Zotero.debug(item);
-        // 恢复被删的条目
-        item.deleted = false;
-        item.saveTx({ skipDateModifiedUpdate: true, skipNotifier: true });
-    },
+            Zotero.debug(addon.locale.history.deletingItem);
+            Zotero.debug(item);
+            // 恢复被删的条目
+            item.deleted = false;
+            item.saveTx({ skipDateModifiedUpdate: true, skipNotifier: true });
+        },
         items = ids.map(id => Zotero.Items.get(id)), // 触发事件的条目
         mainItems = items.filter(it => addon.history.isMainItem(it)); // 筛选出的主条目
 
@@ -138,5 +138,5 @@ export function hideDeleteMenuForHistory({ target }: Event) {
         hasHis = Zotero.getActiveZoteroPane()
             .getSelectedItems()
             .some(item => addon.history.isMainItem(item) || addon.history.isHistoryNote(item));
-    menu.setAttribute('disabled', hasHis.toString());
+    menu.toggleAttribute('disabled', hasHis);
 }

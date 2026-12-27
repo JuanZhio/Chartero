@@ -8,16 +8,16 @@ import {
     FormatVerticalAlignRightIcon,
     TreeRoundDotVerticalIcon,
 } from 'tdesign-icons-vue-next';
+import { defineAsyncComponent } from 'vue';
 import { DarkUnicaTheme, GridLightTheme } from '@/themes';
 import type { AttachmentHistory } from '$/history/history';
-import AuthorBubble from './components/authorBubble.vue';
-import authorIF from './components/authorIF.vue';
-import Gantt from './components/gantt.vue';
-import JCR from './components/jcr.vue';
-import KpiGauge from './components/kpiGauge.vue';
-import Sankey from './components/sankey.vue';
-import TagsPie from './components/tagsPie.vue';
-import WordCloud from './components/wordCloud.vue';
+
+const authorIF = defineAsyncComponent(() => import('./components/authorIF.vue')),
+    Gantt = defineAsyncComponent(() => import('./components/gantt.vue')),
+    JCR = defineAsyncComponent(() => import('./components/jcr.vue')),
+    KpiGauge = defineAsyncComponent(() => import('./components/kpiGauge.vue')),
+    Sankey = defineAsyncComponent(() => import('./components/sankey.vue')),
+    WordCloud = defineAsyncComponent(() => import('./components/wordCloud.vue'));
 
 const SUMMARY_BATCH_SIZE = 24;
 
@@ -25,9 +25,7 @@ export default {
     components: {
         Sankey,
         Gantt,
-        AuthorBubble,
         WordCloud,
-        TagsPie,
         TreeRoundDotVerticalIcon,
         FormatVerticalAlignRightIcon,
         CloudIcon,
@@ -44,6 +42,7 @@ export default {
             locale: addon.locale.summary,
             isDark: matchMedia('(prefers-color-scheme: dark)')?.matches ?? false,
             messageContent: '',
+            activeTab: 'gantt',
             itemHistory: new Array<AttachmentHistory>(),
             itemHistories: new Array<AttachmentHistory[]>(),
             items: new Array<Zotero.Item>(),
@@ -116,12 +115,13 @@ export default {
 <template>
   <t-layout>
     <t-content>
-      <t-tabs default-value="gantt">
+      <t-tabs v-model="activeTab">
         <t-tab-panel value="sankey" :style="panelStyle">
           <template #label>
             <TreeRoundDotVerticalIcon /> {{ locale.sankey }}
           </template>
           <Sankey
+            v-if="activeTab == 'sankey'"
             :history="items"
             :item-histories="itemHistories"
             :data-version="summaryVersion"
@@ -132,31 +132,41 @@ export default {
           <template #label>
             <FormatVerticalAlignRightIcon /> {{ locale.gantt }}
           </template>
-          <Gantt :history="itemHistory" :theme="chartTheme" />
+          <Gantt v-if="activeTab == 'gantt'" :history="itemHistory" :theme="chartTheme" />
         </t-tab-panel>
         <t-tab-panel value="wordCloud" :style="panelStyle">
           <template #label>
             <CloudIcon /> {{ locale.wordCloud }}
           </template>
-          <WordCloud :items="items" :histories="itemHistories" :theme="chartTheme" />
+          <WordCloud
+            v-if="activeTab == 'wordCloud'"
+            :items="items"
+            :histories="itemHistories"
+            :theme="chartTheme"
+          />
         </t-tab-panel>
         <t-tab-panel value="kpiGauge" :style="panelStyle">
           <template #label>
             <ChartRadialIcon /> {{ locale.kpiGauge }}
           </template>
-          <KpiGauge :history="itemHistory" :theme="chartTheme" :items-count="items.length" />
+          <KpiGauge
+            v-if="activeTab == 'kpiGauge'"
+            :history="itemHistory"
+            :theme="chartTheme"
+            :items-count="items.length"
+          />
         </t-tab-panel>
         <t-tab-panel v-if="greenFrog" value="jcr" :style="panelStyle">
           <template #label>
             <ChartRingIcon /> {{ locale.jcrPie }}
           </template>
-          <JCR :items="items" :theme="chartTheme" />
+          <JCR v-if="activeTab == 'jcr'" :items="items" :theme="chartTheme" />
         </t-tab-panel>
         <t-tab-panel v-if="greenFrog" value="authorIF" :style="panelStyle">
           <template #label>
             <ChartColumnIcon /> {{ locale.authorIF }}
           </template>
-          <authorIF :items="items" :theme="chartTheme" />
+          <authorIF v-if="activeTab == 'authorIF'" :items="items" :theme="chartTheme" />
         </t-tab-panel>
         <!-- <t-tab-panel value="tagsPie" :style="panelStyle">
                     <template #label>

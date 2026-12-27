@@ -40,10 +40,17 @@
 import { MessagePlugin } from 'tdesign-vue-next';
 import { nextTick } from 'vue';
 import { getReadSecondsByDate } from '$/history/analytics';
+import type { AttachmentHistory } from '$/history/history';
 import { createReadingKernelSnapshot } from '$/history/kernel';
 import { toTimeString } from '$/utils';
 
 export default {
+    props: {
+        histories: {
+            type: Array as () => AttachmentHistory[],
+            required: true,
+        },
+    },
     data() {
         return {
             weekdayLabels: addon.locale.weekdays ?? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
@@ -53,9 +60,10 @@ export default {
                 time: string;
                 description: string;
             }>,
-            legendLabels: navigator.language.startsWith('zh')
-                ? { less: '较少', more: '较多' }
-                : { less: 'Less', more: 'More' },
+            legendLabels: {
+                less: addon.locale.overviewUI.less,
+                more: addon.locale.overviewUI.more,
+            },
             legendColors: [] as string[],
             loading: true,
             colorScheme: undefined as MediaQueryList | undefined,
@@ -76,6 +84,11 @@ export default {
     },
     beforeUnmount() {
         this.colorScheme?.removeEventListener('change', this.handleColorSchemeChange);
+    },
+    watch: {
+        histories() {
+            this.init(matchMedia('(prefers-color-scheme: dark)')?.matches ?? false);
+        },
     },
     methods: {
         handleColorSchemeChange(e: MediaQueryListEvent) {
@@ -101,7 +114,7 @@ export default {
             const lightColors = ['#ebedf0', '#9be9a8', '#40c463', '#30a14e', '#216e39'],
                 darkColors = ['#161b22', '#0e4429', '#006d32', '#26a641', '#39d353'],
                 colors = isDark ? darkColors : lightColors,
-                kernel = createReadingKernelSnapshot(addon.history.getInLibrary()),
+                kernel = createReadingKernelSnapshot(this.histories),
                 readingS = forEachBlock((week: number, day: number) =>
                     getReadSecondsByDate(kernel.events, getDate(week, day)),
                 ),

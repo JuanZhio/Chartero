@@ -1,7 +1,7 @@
 import type { TagElementProps } from 'zotero-plugin-toolkit';
 import { ClipboardHelper } from 'zotero-plugin-toolkit';
-import { isPDFReader, isEpubReader, isWebReader, PdfImageListener } from '../utils';
-import { React, G, createRoot } from '../global';
+import { createRoot, G, React } from '../global';
+import { isEpubReader, isPDFReader, isWebReader, PdfImageListener } from '../utils';
 import View, { type LoadedPages } from './components';
 import stylesheet from './images.sass';
 import icon from './viewImages.svg';
@@ -10,6 +10,10 @@ import icon from './viewImages.svg';
  * 给阅读器左侧边栏添加图片预览
  */
 export default async function addImagesPanelForReader(reader: _ZoteroTypes.ReaderInstance) {
+    if (!reader._iframeWindow?.document || !reader._primaryView) {
+        addon.log('Skipping image panel: unsupported Zotero reader internals');
+        return;
+    }
     switch (true) {
         case isPDFReader(reader):
             new PDFImages(reader);
@@ -123,8 +127,7 @@ class PDFImages extends ReaderImages<'pdf'> {
     private onRenderImage: PdfImageListener = (pageNum, imgNum, { rect, pageIdx, data }) => {
         this.loadedPages[pageIdx] ??= { numImages: imgNum, loadedImages: [] };
         this.loadedPages[pageIdx].loadedImages.push({ rect, data });
-        if (__dev__)
-            addon.getGlobal('console').time('render' + pageNum + '-' + imgNum);
+        if (__dev__) addon.getGlobal('console').time('render' + pageNum + '-' + imgNum);
         try {
             const view = React.createElement(View, {
                 pages: this.loadedPages,
@@ -135,14 +138,14 @@ class PDFImages extends ReaderImages<'pdf'> {
         } catch (error) {
             addon.log(error);
         }
-        if (__dev__)
-            addon.getGlobal('console').timeEnd('render' + pageNum + '-' + imgNum);
+        if (__dev__) addon.getGlobal('console').timeEnd('render' + pageNum + '-' + imgNum);
         ++this.loadedImages;
     };
 
     async loadAllImages() {
         const viewerApp = this.primaryView._iframeWindow!.PDFViewerApplication,
             dat = (await (this.reader as any)._getData()) as { url: string };
+        if (!viewerApp?.pdfViewer || !dat?.url) throw new Error('PDF reader internals are unavailable');
         await viewerApp.pdfLoadingTask?.promise;
         await viewerApp.pdfViewer?.pagesPromise;
         addon.worker.subscribePDF(dat.url, this.onRenderImage.bind(this));
@@ -172,8 +175,9 @@ abstract class DOMImages<DOMImageElement extends SVGImageElement | HTMLImageElem
     protected abstract readonly imageSelector: string;
 
     async loadAllImages() {
-        const doc = (this.primaryView as any)._iframeDocument as Document,
-            imgList: NodeListOf<DOMImageElement> = doc.querySelectorAll(this.imageSelector);
+        const doc = (this.primaryView as any)._iframeDocument as Document | undefined;
+        if (!doc) throw new Error('DOM reader document is unavailable');
+        const imgList: NodeListOf<DOMImageElement> = doc.querySelectorAll(this.imageSelector);
         Array.prototype.forEach.call(imgList, (img: DOMImageElement) => {
             const url = img instanceof G('SVGImageElement') ? img.href.baseVal : img.src;
             addon.ui.appendElement(this.renderImage(url.toString()), this.imagesView);

@@ -4,8 +4,10 @@ import renderMinimap from './components';
 import stylesheet from './minimap.sass';
 
 export function mountMinimap(reader: _ZoteroTypes.ReaderInstance) {
-    const doc = reader._iframeWindow!.document,
-        outerContainer = doc.getElementById('primary-view');
+    const doc = reader._iframeWindow?.document;
+    if (!doc) return;
+    const outerContainer = doc.getElementById('primary-view');
+    if (!outerContainer) return;
     addon.ui.appendElement(
         {
             tag: 'style',
@@ -35,14 +37,16 @@ export function mountMinimap(reader: _ZoteroTypes.ReaderInstance) {
             ],
             removeIfExists: true,
         },
-        outerContainer!,
+        outerContainer,
     ) as HTMLDivElement;
     updateMinimap(reader);
 }
 
 export function updateMinimap(reader: _ZoteroTypes.ReaderInstance) {
-    const doc = reader._iframeWindow!.document,
-        container = doc.getElementById('chartero-minimap-container') as HTMLElement | null;
+    const doc = reader._iframeWindow?.document,
+        state = reader._state;
+    if (!doc || !state?.primaryViewStats) return;
+    const container = doc.getElementById('chartero-minimap-container') as HTMLElement | null;
     if (!container) return;
     if (reader.type == 'snapshot') {
         renderScrollMinimap(reader, container);
@@ -50,8 +54,9 @@ export function updateMinimap(reader: _ZoteroTypes.ReaderInstance) {
     }
 
     // 共用的变量：总页数、背景色、注释
-    const numPages = reader._state.primaryViewStats.pagesCount!,
-        annotations = reader._state.annotations,
+    const numPages = state.primaryViewStats.pagesCount;
+    if (!numPages) return;
+    const annotations = state.annotations ?? [],
         history = addon.history.getByAttachment(reader.itemID!),
         seconds = history?.record.pageArr.map(p => p.totalS),
         maxSeconds = seconds?.reduce((a, b) => Math.max(a ?? 0, b ?? 0), 0),
@@ -66,9 +71,9 @@ export function updateMinimap(reader: _ZoteroTypes.ReaderInstance) {
 
     if (reader.type == 'pdf') {
         const view = reader._primaryView as _ZoteroTypes.Reader.PDFView,
-            pagesHeight = view._iframeWindow!.PDFViewerApplication.pdfViewer!._pages!.map(
-                (p: any) => p.viewport.viewBox[3],
-            );
+            pages = view?._iframeWindow?.PDFViewerApplication?.pdfViewer?._pages;
+        if (!pages) return;
+        const pagesHeight = pages.map((p: any) => p.viewport.viewBox[3]);
         for (const ann of annotations) {
             const pos = ann.position as _ZoteroTypes.Reader.PDFPosition,
                 arr = (annArr[pos.pageIndex] ??= []);
@@ -98,10 +103,11 @@ export function updateMinimap(reader: _ZoteroTypes.ReaderInstance) {
         }
         container.toggleAttribute('hidden', false);
         const view = reader._primaryView as _ZoteroTypes.Reader.EPUBView,
-            totalHeight = (view as any)._sectionsContainer.getBoundingClientRect().bottom,
-            mappingStr = (reader._state.primaryViewState as _ZoteroTypes.Reader.EPUBViewState)
-                .savedPageMapping,
-            mappingArr: Array<[cfi: string, idx: string]> = JSON.parse(mappingStr!)?.mappings,
+            sectionsContainer = (view as any)?._sectionsContainer as HTMLElement | undefined,
+            mappingStr = (state.primaryViewState as _ZoteroTypes.Reader.EPUBViewState)?.savedPageMapping;
+        if (!view || !sectionsContainer || !mappingStr) return;
+        const totalHeight = sectionsContainer.getBoundingClientRect().bottom,
+            mappingArr: Array<[cfi: string, idx: string]> = JSON.parse(mappingStr)?.mappings,
             cfiArr = mappingArr?.sort((a, b) => parseInt(a[1]) - parseInt(b[1])),
             ranges = cfiArr?.map(map => view.getRange('epubcfi(' + map[0] + ')')?.toRange()),
             pagesHeight =

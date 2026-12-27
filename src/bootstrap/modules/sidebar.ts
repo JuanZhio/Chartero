@@ -1,10 +1,64 @@
 import { config } from '../../../package.json';
 import { G } from './global';
 
-const dashboards: { [id: number]: HTMLIFrameElement } = {};
+const dashboards = new Map<number, Set<HTMLIFrameElement>>();
+const dashboardItemIDs = new WeakMap<HTMLIFrameElement, number>();
+const dashboardObservers = new WeakMap<HTMLIFrameElement, ResizeObserver>();
+const summaryPreviousPanels = new WeakMap<XULDeckElement, XULElement>();
 
 export function updateDashboard(id?: number) {
-    id && addon.getPref('enableRealTimeDashboard') && dashboards[id]?.contentWindow?.postMessage({ id }, '*');
+    if (!id || !addon.getPref('enableRealTimeDashboard')) return;
+    for (const iframe of dashboards.get(id) ?? []) iframe.contentWindow?.postMessage({ id }, '*');
+}
+
+function getDashboardIframe(body: HTMLDivElement) {
+    return body.getElementsByTagName('iframe')[0] as HTMLIFrameElement | undefined;
+}
+
+function getItemID(item?: Zotero.Item) {
+    return item?.id;
+}
+
+function injectAddon(iframe: HTMLIFrameElement) {
+    const win = iframe.contentWindow as any;
+    if (!win) return;
+    win.addon = addon;
+    if (win.wrappedJSObject) win.wrappedJSObject.addon = addon;
+}
+
+function registerDashboard(iframe: HTMLIFrameElement, itemID: number) {
+    const previousItemID = dashboardItemIDs.get(iframe);
+    if (previousItemID == itemID) return;
+    if (previousItemID) {
+        const previousDashboards = dashboards.get(previousItemID);
+        previousDashboards?.delete(iframe);
+        if (!previousDashboards?.size) dashboards.delete(previousItemID);
+    }
+    const itemDashboards = dashboards.get(itemID) ?? new Set<HTMLIFrameElement>();
+    itemDashboards.add(iframe);
+    dashboards.set(itemID, itemDashboards);
+    dashboardItemIDs.set(iframe, itemID);
+}
+
+function unregisterDashboard(iframe?: HTMLIFrameElement, destroy = false) {
+    if (!iframe) return;
+    const itemID = dashboardItemIDs.get(iframe);
+    if (itemID) {
+        const itemDashboards = dashboards.get(itemID);
+        itemDashboards?.delete(iframe);
+        if (!itemDashboards?.size) dashboards.delete(itemID);
+        dashboardItemIDs.delete(iframe);
+    }
+    if (destroy) {
+        dashboardObservers.get(iframe)?.disconnect();
+        dashboardObservers.delete(iframe);
+    }
+}
+
+function getSummaryFrame(content: XULDeckElement) {
+    return Array.from(content.children).find(child => child.classList.contains('chartero-summary-iframe')) as
+        | HTMLIFrameElement
+        | undefined;
 }
 
 /**
@@ -12,18 +66,17 @@ export function updateDashboard(id?: number) {
  */
 export function registerPanels() {
     function post(body: HTMLDivElement, message: object | string) {
-        const iframe = body.getElementsByTagName('iframe')[0] as HTMLIFrameElement | undefined;
+        const iframe = getDashboardIframe(body);
         if (!iframe?.contentWindow) {
             addon.log(new Error('Dashboard iframe not found'));
             return;
         }
         if (iframe.contentDocument?.readyState === 'complete') iframe.contentWindow.postMessage(message, '*');
         else
-            iframe.addEventListener(
-                'load',
-                ({ target }) => (target as Document).defaultView!.postMessage(message, '*'),
-                true,
-            );
+            iframe.addEventListener('load', () => iframe.contentWindow?.postMessage(message, '*'), {
+                capture: true,
+                once: true,
+            });
         addon.log(message, iframe.contentDocument?.readyState);
     }
     const tabs = ['overview', 'group' /*'relation',*/];
@@ -65,22 +118,36 @@ export function registerPanels() {
                 observer = new ResizeObserver(
                     ([entry]) => entry && (args.body.style.height = `${entry.contentRect.height}px`),
                 );
-            (iframe.contentWindow as any).wrappedJSObject.addon = addon;
+            dashboardObservers.set(iframe, observer);
+            injectAddon(iframe);
+            const itemID = getItemID(args.item);
+            if (itemID) registerDashboard(iframe, itemID);
             iframe.addEventListener(
                 'load',
-                ({ target }) => {
-                    observer.observe((target as Document).documentElement!);
+                () => {
+                    injectAddon(iframe);
+                    const root = iframe.contentDocument?.documentElement;
+                    if (root) observer.observe(root);
                 },
-                true,
+                { capture: true, once: true },
             );
 
             // 默认第一页
             args.setSectionButtonStatus('overview', { disabled: true });
             args.body.dataset.tab = 'overview';
+            if (itemID) post(args.body, { id: itemID });
         },
+        onDestroy: args => unregisterDashboard(getDashboardIframe(args.body), true),
         onRender: () => {},
         onItemChange: args => {
-            const hidden = args.item.libraryID == Zotero.Libraries.userLibraryID;
+            const iframe = getDashboardIframe(args.body);
+            const itemID = getItemID(args.item);
+            if (!itemID) {
+                unregisterDashboard(iframe);
+                return;
+            }
+            if (iframe) registerDashboard(iframe, itemID);
+            const hidden = args.item?.libraryID == Zotero.Libraries.userLibraryID;
             args.setSectionButtonStatus('group', { hidden });
             if (hidden && args.body.dataset.tab == 'group') {
                 args.setSectionButtonStatus('overview', { disabled: true });
@@ -88,19 +155,35 @@ export function registerPanels() {
                 args.body.dataset.tab = 'overview';
                 post(args.body, { tab: 'overview' });
             }
-            post(args.body, { id: args.item.id });
+            post(args.body, { id: itemID });
         },
     });
 }
 
-export function renderSummaryPanel(ids: number[]) {
-    if (!ids.length || ids.length > addon.getPref('maxSummaryItems')) return;
-    const win = Zotero.getMainWindow(),
-        content = win.document.getElementById('zotero-item-pane-content') as unknown as XULDeckElement,
-        summary: any = addon.ui.createElement(win.document, 'iframe', {
+export function renderSummaryPanel(
+    ids: number[],
+    win: _ZoteroTypes.MainWindow = Zotero.getMainWindow(),
+    libraryView?: { getElement?(id: string): Element | null },
+) {
+    const content = (libraryView?.getElement?.('zotero-item-pane-content') ??
+        win.document.getElementById('zotero-item-pane-content')) as unknown as XULDeckElement | null;
+    if (!content) return;
+    if (!ids.length || ids.length > addon.getPref('maxSummaryItems')) {
+        const summary = getSummaryFrame(content);
+        if (summary && content.selectedPanel == (summary as unknown as XULElement)) {
+            const previousPanel = summaryPreviousPanels.get(content);
+            if (previousPanel?.isConnected) content.selectedPanel = previousPanel;
+            else content.selectedIndex = 0;
+        }
+        summary?.remove();
+        summaryPreviousPanels.delete(content);
+        return;
+    }
+    const summary: any =
+        getSummaryFrame(content) ??
+        addon.ui.createElement(win.document, 'iframe', {
             namespace: 'xul',
-            id: 'chartero-summary-iframe',
-            ignoreIfExists: true,
+            classList: ['chartero-summary-iframe'],
             attributes: {
                 src: 'chrome://chartero/content/summary/index.html',
             },
@@ -108,6 +191,7 @@ export function renderSummaryPanel(ids: number[]) {
         });
 
     if (summary.parentElement != content) {
+        if (content.selectedPanel) summaryPreviousPanels.set(content, content.selectedPanel);
         content.appendChild(summary);
         summary.contentWindow.wrappedJSObject.addon = addon;
         summary.contentWindow.addEventListener('load', () => summary.contentWindow.postMessage(ids));

@@ -2,6 +2,28 @@ import type { StoredScrollProgress } from './progress';
 
 export const HISTORY_SCHEMA_VERSION = 2;
 
+export interface ParsedHistoryNoteContent {
+    key: string;
+    data: object;
+}
+
+export function parseHistoryNoteContent(note: string, expectedSign: string): ParsedHistoryNoteContent | null {
+    const [header = '', ...dataLines] = note.split('\n'),
+        [sign, key] = header.split('#');
+    if (sign != expectedSign || !key) return null;
+
+    const rawData = dataLines.join('\n');
+    for (const candidate of [rawData, rawData.replace(/<[^>]*>/g, '')]) {
+        try {
+            const data: unknown = JSON.parse(candidate);
+            if (data && typeof data == 'object' && !Array.isArray(data)) return { key, data };
+        } catch (error) {
+            if (!(error instanceof SyntaxError)) throw error;
+        }
+    }
+    return null;
+}
+
 interface RecordBase {
     /** 阅读历史总时长，单位秒 */
     totalS?: number;

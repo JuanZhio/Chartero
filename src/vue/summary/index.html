@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="und">
 
 <head>
   <meta charset="UTF-8">
@@ -93,6 +93,8 @@
     import App from './main.vue';
     import 'tdesign-vue-next/es/style/index.css';
     import 'highcharts/css/highcharts.css';
+
+    document.documentElement.lang = addon.getGlobal('Zotero').locale || navigator.language;
     createApp(App).mount('#app');
   </script>
   <script>Zotero = addon.getGlobal('Zotero');</script>

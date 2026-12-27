@@ -1,8 +1,5 @@
-import { compressHistory } from "./history/misc";
-import {
-    OFFICIAL_RANK_OPTIONS,
-    refreshPublicationRankColumns,
-} from './easyScholar';
+import { OFFICIAL_RANK_OPTIONS, refreshPublicationRankColumns } from './easyScholar';
+import { compressHistory } from './history/misc';
 import { createExcludedTagRegExp } from './tagFilter';
 
 export default function initPrefsPane(win: Window) {
@@ -11,15 +8,14 @@ export default function initPrefsPane(win: Window) {
     $('chartero-preferences-pane-history-compress')?.addEventListener('command', compressHistory);
     $('chartero-preferences-pane-refreshTagsTable')?.addEventListener(
         'command',
-        () => void refreshExcludedTags(win.document)
+        () => void refreshExcludedTags(win.document),
     );
     $('chartero-preferences-pane-addExcludedTag')?.addEventListener(
         'click',
-        () => void addExcludedTag(win.document)
+        () => void addExcludedTag(win.document),
     );
-    $('chartero-preferences-pane-addExcludedTagPattern')?.addEventListener(
-        'click',
-        () => addExcludedTagPattern(win.document)
+    $('chartero-preferences-pane-addExcludedTagPattern')?.addEventListener('click', () =>
+        addExcludedTagPattern(win.document),
     );
     void refreshExcludedTags(win.document);
     refreshEasyScholarRanks(win.document);
@@ -32,34 +28,47 @@ async function refreshExcludedTags(doc: Document) {
     const tags = addon.getPref('excludedTags'),
         patterns = addon.getPref('excludedTagPatterns'),
         table = doc.getElementById('chartero-preferences-pane-excludedTagsTable') as HTMLDivElement,
-        patternTable = doc.getElementById('chartero-preferences-pane-excludedTagPatternsTable') as HTMLDivElement,
+        patternTable = doc.getElementById(
+            'chartero-preferences-pane-excludedTagPatternsTable',
+        ) as HTMLDivElement,
         tagSelect = doc.getElementById('chartero-preferences-pane-tagSelect') as HTMLSelectElement;
     table.replaceChildren();
     patternTable.replaceChildren();
     try {
-        tags.forEach((tag: number) => addon.ui.appendElement({
-            tag: 'div',
-            id: 'chartero-preferences-pane-ignoredTag-' + tag,
-            classList: ['chartero-preferences-pane-ignoredTag'],
-            properties: { textContent: getTagName(tag) },
-            listeners: [{ type: 'click', listener: onTagClick as EventListener }]
-        }, table));
+        tags.forEach((tag: number) =>
+            addon.ui.appendElement(
+                {
+                    tag: 'div',
+                    id: 'chartero-preferences-pane-ignoredTag-' + tag,
+                    classList: ['chartero-preferences-pane-ignoredTag'],
+                    properties: { textContent: getTagName(tag) },
+                    listeners: [{ type: 'click', listener: onTagClick as EventListener }],
+                },
+                table,
+            ),
+        );
     } catch (error) {
         addon.log('Resetting ignoredTags: ', error);
         addon.setPref('excludedTags');
     }
-    if (!table.childElementCount)
-        table.innerText = addon.locale.noExcludedTags;
+    if (!table.childElementCount) table.innerText = addon.locale.noExcludedTags;
 
-    patterns.forEach((pattern: string) => addon.ui.appendElement({
-        tag: 'div',
-        id: 'chartero-preferences-pane-ignoredTagPattern-' + encodeURIComponent(pattern),
-        classList: ['chartero-preferences-pane-ignoredTag', 'chartero-preferences-pane-ignoredPattern'],
-        properties: { textContent: pattern },
-        listeners: [{ type: 'click', listener: onPatternClick as EventListener }]
-    }, patternTable));
-    if (!patternTable.childElementCount)
-        patternTable.innerText = '暂无排除标签规则';
+    patterns.forEach((pattern: string) =>
+        addon.ui.appendElement(
+            {
+                tag: 'div',
+                id: 'chartero-preferences-pane-ignoredTagPattern-' + encodeURIComponent(pattern),
+                classList: [
+                    'chartero-preferences-pane-ignoredTag',
+                    'chartero-preferences-pane-ignoredPattern',
+                ],
+                properties: { textContent: pattern },
+                listeners: [{ type: 'click', listener: onPatternClick as EventListener }],
+            },
+            patternTable,
+        ),
+    );
+    if (!patternTable.childElementCount) patternTable.innerText = addon.locale.noExcludedTagPatterns;
 
     await refreshTagSelect(tagSelect, tags);
 }
@@ -80,7 +89,7 @@ async function refreshTagSelect(select: HTMLSelectElement, excludedTags: number[
     if (!select.childElementCount) {
         const option = doc.createElement('option');
         option.value = '';
-        option.textContent = 'No available automatic tags';
+        option.textContent = addon.locale.noAutomaticTags;
         select.append(option);
     }
 }
@@ -99,8 +108,7 @@ async function getAutomaticTagIDs() {
     const ids = new Set<number>();
     for (const libraryID of libraryIDs) {
         try {
-            for (const id of await Zotero.Tags.getAutomaticInLibrary(libraryID))
-                ids.add(id);
+            for (const id of await Zotero.Tags.getAutomaticInLibrary(libraryID)) ids.add(id);
         } catch (error) {
             addon.log('Failed to load automatic tags:', libraryID, error);
         }
@@ -133,7 +141,7 @@ function addExcludedTagPattern(doc: Document) {
     try {
         createExcludedTagRegExp(pattern);
     } catch (error) {
-        doc.defaultView?.alert(`Invalid regex: ${error}`);
+        doc.defaultView?.alert(addon.locale.invalidRegex.replace('{error}', String(error)));
         return;
     }
 
@@ -162,7 +170,7 @@ function onPatternClick(event: MouseEvent) {
     const div = event.target as HTMLDivElement,
         win = div.ownerDocument?.defaultView,
         pattern = decodeURIComponent(div.id.split('-').at(-1) ?? '');
-    if (win?.confirm('Remove this excluded tag regex?')) {
+    if (win?.confirm(addon.locale.removeExcludedPattern)) {
         const patterns = addon.getPref('excludedTagPatterns'),
             index = patterns.indexOf(pattern);
         if (index >= 0) patterns.splice(index, 1);
@@ -172,7 +180,9 @@ function onPatternClick(event: MouseEvent) {
 }
 
 function refreshEasyScholarRanks(doc: Document) {
-    const container = doc.getElementById('chartero-preferences-pane-easyScholar-ranks') as HTMLDivElement | null;
+    const container = doc.getElementById(
+        'chartero-preferences-pane-easyScholar-ranks',
+    ) as HTMLDivElement | null;
     if (!container) return;
 
     const selected = new Set(addon.getPref('easyScholarOfficialRankKeys'));
@@ -227,9 +237,29 @@ const EASY_SCHOLAR_RANK_GROUPS = [
     {
         label: '新锐 / 高校',
         keys: [
-            'xr', 'xrWarn', 'xrTop', 'xrSmall', 'swufe', 'cufe', 'uibe', 'sdufe',
-            'ruc', 'xmu', 'sjtu', 'fdu', 'hhu', 'scu', 'cpu', 'cqu', 'nju',
-            'xju', 'cug', 'xdu', 'swjtu', 'cju', 'zju',
+            'xr',
+            'xrWarn',
+            'xrTop',
+            'xrSmall',
+            'swufe',
+            'cufe',
+            'uibe',
+            'sdufe',
+            'ruc',
+            'xmu',
+            'sjtu',
+            'fdu',
+            'hhu',
+            'scu',
+            'cpu',
+            'cqu',
+            'nju',
+            'xju',
+            'cug',
+            'xdu',
+            'swjtu',
+            'cju',
+            'zju',
         ],
     },
 ];
@@ -252,14 +282,9 @@ function bindEasyScholarDisplayPrefs(doc: Document) {
 }
 
 function updateHistorySize(doc: Document) {
-    const size = addon.history.getAll().reduce(
-        (acc, cur) => acc += (cur?.note.note.length ?? 0)
-        , 0
-    ) / 1024;
-    doc.getElementById(
-        'chartero-preferences-pane-history-size'
-    )?.setAttribute(
+    const size = addon.history.getAll().reduce((acc, cur) => (acc += cur?.note.note.length ?? 0), 0) / 1024;
+    doc.getElementById('chartero-preferences-pane-history-size')?.setAttribute(
         'data-l10n-args',
-        JSON.stringify({ size: size.toFixed(2) })
+        JSON.stringify({ size: size.toFixed(2) }),
     );
 }

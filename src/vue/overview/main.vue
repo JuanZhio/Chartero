@@ -22,6 +22,14 @@ import {
     getReadSecondsByDate,
     type ReadingStreakStats,
 } from '$/history/analytics';
+import {
+    filterReadingRecords,
+    type ReadingExportRow,
+    type ReadingPeriodFilter,
+    type ReadingStatusFilter,
+    serializeReadingExportCSV,
+    serializeReadingExportJSON,
+} from '$/history/export';
 import type { AttachmentHistory } from '$/history/history';
 import { createReadingKernelSnapshot, createReadingKernelSnapshotForItem } from '$/history/kernel';
 import { getHistoryPeriods, type ReadingSessionStats } from '$/history/session';
@@ -32,7 +40,6 @@ import Skyline from './components/skyline.vue';
 const excludedTags = getExcludedTagIDs(),
     excludedTagRegexes = compileExcludedTagPatterns(),
     libraryHistory = addon.history.getInLibrary(),
-    kernel = createReadingKernelSnapshot(libraryHistory),
     Zotero = addon.getGlobal('Zotero');
 
 type LiteratureSortMode = 'latest' | 'duration';
@@ -46,6 +53,7 @@ interface LiteratureRecord {
     lastTime: number;
     progress: number;
     attachmentCount: number;
+    tags: string[];
     histories: AttachmentHistory[];
 }
 
@@ -63,8 +71,8 @@ interface TagInvestmentStat {
     percent: number;
 }
 
-function drawSchedule() {
-    const { weekData, hourData } = buildScheduleStatsFromEvents(kernel.events);
+function drawSchedule(events: ReturnType<typeof createReadingKernelSnapshot>['events']) {
+    const { weekData, hourData } = buildScheduleStatsFromEvents(events);
     return [
         {
             name: addon.locale.scheduleWeek ?? 'week',
@@ -81,7 +89,7 @@ function drawSchedule() {
     ];
 }
 
-async function drawVariablePie() {
+async function drawVariablePie(allowedItemIDs: Set<number>) {
     function getTime(item: Zotero.Item) {
         return createReadingKernelSnapshotForItem(item).totalS;
     }
@@ -120,12 +128,14 @@ async function drawVariablePie() {
     collections.push(unfiled);
 
     for (const collection of collections) {
-        const items =
+        const items = (
                 'getChildItems' in collection
                     ? collection.getChildItems()
-                    : Zotero.Items.get(await collection.search()),
+                    : Zotero.Items.get(await collection.search())
+            ).filter((item: Zotero.Item) => allowedItemIDs.has(item.id)),
             drilldownData = items.reduce(process, []),
             [major, minor] = splitOtherData(drilldownData);
+        if (!items.length) continue;
         if (major.length < 2 || minor.length < 2) major.push(...minor);
         else
             major.push({
@@ -168,6 +178,7 @@ function buildLiteratureRecords(histories: AttachmentHistory[]): LiteratureRecor
                 lastTime: 0,
                 progress: 0,
                 attachmentCount: 0,
+                tags: item?.getTags().map(tag => tag.tag) ?? [],
                 histories: [],
             };
         record.totalS += history.record.totalS;
@@ -181,13 +192,16 @@ function buildLiteratureRecords(histories: AttachmentHistory[]): LiteratureRecor
     return Array.from(records.values()).filter(record => record.totalS > 0);
 }
 
-function buildTimePreferenceStats(labels: {
-    night: string;
-    morning: string;
-    afternoon: string;
-    evening: string;
-}) {
-    return buildTimeBucketStats(kernel.events, [
+function buildTimePreferenceStats(
+    events: ReturnType<typeof createReadingKernelSnapshot>['events'],
+    labels: {
+        night: string;
+        morning: string;
+        afternoon: string;
+        evening: string;
+    },
+) {
+    return buildTimeBucketStats(events, [
         { key: 'night', label: labels.night, start: 0, end: 6 },
         { key: 'morning', label: labels.morning, start: 6, end: 12 },
         { key: 'afternoon', label: labels.afternoon, start: 12, end: 18 },
@@ -227,105 +241,70 @@ export default {
     data() {
         return {
             locale: addon.locale,
-            overallProgress: kernel.progressPercent,
-            totalTime: kernel.totalS,
-            todayTime: getReadSecondsByDate(kernel.events, new Date()),
-            activeDays: getActiveReadingDays(kernel.events),
-            streakStats: buildReadingStreakStatsFromEvents(kernel.events),
-            attachmentCount: libraryHistory.length,
             trendRange: 30 as TrendRange,
             literatureSortMode: 'latest' as LiteratureSortMode,
             literatureRecords: buildLiteratureRecords(libraryHistory),
+            filterQuery: '',
+            filterStatus: 'all' as ReadingStatusFilter,
+            filterPeriod: 'all' as ReadingPeriodFilter,
+            filterTag: '',
             detailVisible: false,
             selectedLiteratureRecord: null as LiteratureRecord | null,
-            extraLabels: navigator.language.startsWith('zh')
-                ? {
-                      almostDoneTitle: '即将读完',
-                      almostDoneHint: '进度 80% 以上但未完成',
-                      resumedTitle: '最近重新拾起',
-                      resumedHint: '间隔较久后最近又阅读',
-                      tagsTitle: '标签投入排行',
-                      tagsHint: '按累计阅读时长排序',
-                      sessionCount: '阅读会话',
-                      averageSession: '平均会话',
-                      longestSession: '最长会话',
-                      latestSession: '最近会话',
-                      detailTitle: '文献阅读详情',
-                      gapDays: '间隔天数',
-                  }
-                : {
-                      almostDoneTitle: 'Almost Finished',
-                      almostDoneHint: '80%+ progress but unfinished',
-                      resumedTitle: 'Recently Resumed',
-                      resumedHint: 'Read again after a long gap',
-                      tagsTitle: 'Tag Investment',
-                      tagsHint: 'Sorted by total reading duration',
-                      sessionCount: 'Reading Sessions',
-                      averageSession: 'Average Session',
-                      longestSession: 'Longest Session',
-                      latestSession: 'Latest Session',
-                      detailTitle: 'Literature Details',
-                      gapDays: 'Gap Days',
-                  },
-            insightLabels: navigator.language.startsWith('zh')
-                ? {
-                      recentStreak: '最近连续阅读',
-                      longestStreak: '最长连续阅读',
-                      days: '天',
-                      topTitle: 'Top 文献',
-                      topHint: '累计阅读时长最高',
-                      unfinishedTitle: '未完成但投入很多',
-                      unfinishedHint: '阅读时长较高但尚未读完',
-                      trendTitle: '最近阅读趋势',
-                      trendHint: '按天统计阅读时长',
-                      preferenceTitle: '阅读时段偏好',
-                      preferenceHint: '按阅读发生时间归类',
-                      night: '凌晨',
-                      morning: '上午',
-                      afternoon: '下午',
-                      evening: '晚上',
-                      preferred: '最常阅读',
-                      empty: '暂无数据',
-                  }
-                : {
-                      recentStreak: 'Recent Streak',
-                      longestStreak: 'Longest Streak',
-                      days: 'days',
-                      topTitle: 'Top Literature',
-                      topHint: 'Highest total reading duration',
-                      unfinishedTitle: 'Invested but Unfinished',
-                      unfinishedHint: 'High duration but not finished',
-                      trendTitle: 'Recent Trend',
-                      trendHint: 'Daily reading duration',
-                      preferenceTitle: 'Reading Time Preference',
-                      preferenceHint: 'Grouped by reading hour',
-                      night: 'Night',
-                      morning: 'Morning',
-                      afternoon: 'Afternoon',
-                      evening: 'Evening',
-                      preferred: 'Preferred',
-                      empty: 'No data',
-                  },
-            literatureLabels: navigator.language.startsWith('zh')
-                ? {
-                      title: '已阅读文献',
-                      latest: '最新阅读时间',
-                      duration: '累计阅读时长',
-                      activeDays: '活跃阅读天数',
-                  }
-                : {
-                      title: 'Read Literature',
-                      latest: 'Latest Read',
-                      duration: 'Total Duration',
-                      activeDays: 'Active Reading Days',
-                  },
+            extraLabels: addon.locale.overviewUI,
+            insightLabels: addon.locale.overviewUI,
+            literatureLabels: {
+                title: addon.locale.overviewUI.literatureTitle,
+                latest: addon.locale.overviewUI.latest,
+                duration: addon.locale.overviewUI.duration,
+                activeDays: addon.locale.overviewUI.activeDays,
+            },
             pieData: [] as PointOptionsObject[],
             drilldownSeries: [] as Array<SeriesVariablepieOptions | SeriesPieOptions>,
             pieLoading: true,
-            scheduleSeries: drawSchedule(),
+            pieVersion: 0,
         };
     },
     computed: {
+        filteredLiteratureRecords(): LiteratureRecord[] {
+            return filterReadingRecords(this.literatureRecords, {
+                query: this.filterQuery,
+                status: this.filterStatus,
+                period: this.filterPeriod,
+                tag: this.filterTag,
+            });
+        },
+        filteredHistories(): AttachmentHistory[] {
+            return this.filteredLiteratureRecords.flatMap(record => record.histories);
+        },
+        filteredKernel(): ReturnType<typeof createReadingKernelSnapshot> {
+            return createReadingKernelSnapshot(this.filteredHistories);
+        },
+        tagOptions(): string[] {
+            return Array.from(new Set(this.literatureRecords.flatMap(record => record.tags))).sort((a, b) =>
+                a.localeCompare(b),
+            );
+        },
+        overallProgress(): number {
+            return this.filteredKernel.progressPercent;
+        },
+        totalTime(): number {
+            return this.filteredKernel.totalS;
+        },
+        todayTime(): number {
+            return getReadSecondsByDate(this.filteredKernel.events, new Date());
+        },
+        activeDays(): number {
+            return getActiveReadingDays(this.filteredKernel.events);
+        },
+        streakStats(): ReadingStreakStats {
+            return buildReadingStreakStatsFromEvents(this.filteredKernel.events);
+        },
+        attachmentCount(): number {
+            return this.filteredHistories.length;
+        },
+        scheduleSeries(): Array<SeriesColumnOptions | SeriesSplineOptions> {
+            return drawSchedule(this.filteredKernel.events);
+        },
         scheduleOptions(): Options {
             return Highcharts.merge(
                 {
@@ -402,7 +381,7 @@ export default {
         },
         dailyTrendStats(): DailyTrendStats {
             return buildDailyTrendStatsFromEvents(
-                kernel.events,
+                this.filteredKernel.events,
                 this.trendRange,
                 Zotero.locale || navigator.language,
             );
@@ -450,7 +429,7 @@ export default {
             };
         },
         timePreferenceStats(): TimePreferenceStat[] {
-            return buildTimePreferenceStats({
+            return buildTimePreferenceStats(this.filteredKernel.events, {
                 night: this.insightLabels.night,
                 morning: this.insightLabels.morning,
                 afternoon: this.insightLabels.afternoon,
@@ -461,7 +440,7 @@ export default {
             return [...this.timePreferenceStats].sort((a, b) => b.totalS - a.totalS)[0];
         },
         sessionStats(): ReadingSessionStats {
-            return kernel.sessionStats;
+            return this.filteredKernel.sessionStats;
         },
         totalTimeLabel(): string {
             return toTimeString(this.totalTime);
@@ -470,29 +449,29 @@ export default {
             return toTimeString(this.todayTime);
         },
         sortedLiteratureRecords(): LiteratureRecord[] {
-            return [...this.literatureRecords].sort((a, b) => {
+            return [...this.filteredLiteratureRecords].sort((a, b) => {
                 if (this.literatureSortMode == 'duration') return b.totalS - a.totalS;
                 return b.lastTime - a.lastTime;
             });
         },
         topLiteratureRecords(): LiteratureRecord[] {
-            return [...this.literatureRecords].sort((a, b) => b.totalS - a.totalS).slice(0, 5);
+            return [...this.filteredLiteratureRecords].sort((a, b) => b.totalS - a.totalS).slice(0, 5);
         },
         unfinishedHeavyRecords(): LiteratureRecord[] {
-            return [...this.literatureRecords]
+            return [...this.filteredLiteratureRecords]
                 .filter(record => record.progress < 100)
                 .sort((a, b) => b.totalS - a.totalS)
                 .slice(0, 5);
         },
         almostDoneRecords(): LiteratureRecord[] {
-            return [...this.literatureRecords]
+            return [...this.filteredLiteratureRecords]
                 .filter(record => record.progress >= 80 && record.progress < 100)
                 .sort((a, b) => b.progress - a.progress || b.totalS - a.totalS)
                 .slice(0, 5);
         },
         resumedRecords(): Array<LiteratureRecord & { gapDays: number }> {
             const recentCutoff = Date.now() / 1000 - 30 * 86400;
-            return this.literatureRecords
+            return this.filteredLiteratureRecords
                 .map(record => {
                     const days = Array.from(
                         new Set(
@@ -513,7 +492,7 @@ export default {
                 .slice(0, 5);
         },
         tagInvestmentStats(): TagInvestmentStat[] {
-            return buildTagInvestmentStats(this.literatureRecords);
+            return buildTagInvestmentStats(this.filteredLiteratureRecords);
         },
         selectedHistoryRows(): Array<{ title: string; totalS: number; lastTime: number; progress: number }> {
             return (
@@ -531,11 +510,13 @@ export default {
             );
         },
     },
-    async mounted() {
-        const { data, series } = await drawVariablePie();
-        this.pieData = data;
-        this.drilldownSeries = series;
-        this.pieLoading = false;
+    watch: {
+        filteredLiteratureRecords() {
+            void this.refreshPie();
+        },
+    },
+    mounted() {
+        void this.refreshPie();
     },
     methods: {
         formatTime(seconds: number): string {
@@ -544,9 +525,59 @@ export default {
         formatDateTime(seconds: number): string {
             return seconds ? new Date(seconds * 1000).toLocaleString() : '-';
         },
+        formatItemCount(count: number, tag = false) {
+            const template = tag ? this.extraLabels.tagItemCount : this.extraLabels.itemCount;
+            return template.replace('{count}', String(count));
+        },
         openLiteratureDetail(record: LiteratureRecord) {
             this.selectedLiteratureRecord = record;
             this.detailVisible = true;
+        },
+        async refreshPie() {
+            const version = ++this.pieVersion;
+            this.pieLoading = true;
+            const { data, series } = await drawVariablePie(
+                new Set(this.filteredLiteratureRecords.map(record => record.id).filter(Boolean)),
+            );
+            if (version != this.pieVersion) return;
+            this.pieData = data;
+            this.drilldownSeries = series;
+            this.pieLoading = false;
+        },
+        resetFilters() {
+            this.filterQuery = '';
+            this.filterStatus = 'all';
+            this.filterPeriod = 'all';
+            this.filterTag = '';
+        },
+        getExportRows(): ReadingExportRow[] {
+            return this.sortedLiteratureRecords.map(record => ({
+                itemID: record.id || undefined,
+                title: record.title,
+                author: record.author,
+                totalSeconds: record.totalS,
+                lastRead: record.lastTime ? new Date(record.lastTime * 1000).toISOString() : '',
+                progressPercent: record.progress,
+                attachmentCount: record.attachmentCount,
+                tags: record.tags,
+            }));
+        },
+        async exportRecords(format: 'json' | 'csv') {
+            const rows = this.getExportRows(),
+                date = new Date().toISOString().slice(0, 10),
+                filename = `chartero-reading-${date}.${format}`;
+            let content: string;
+            if (format == 'json') {
+                content = serializeReadingExportJSON(rows, {
+                    query: this.filterQuery,
+                    status: this.filterStatus,
+                    period: this.filterPeriod,
+                    tag: this.filterTag,
+                });
+            } else {
+                content = serializeReadingExportCSV(rows);
+            }
+            await addon.saveTextFile(this.extraLabels.exportTitle, filename, content, format);
         },
     },
 };
@@ -554,6 +585,39 @@ export default {
 
 <template>
     <main class="overview-page">
+        <section class="filter-bar" :aria-label="extraLabels.filters">
+            <input
+                v-model="filterQuery"
+                class="filter-search"
+                type="search"
+                :placeholder="extraLabels.searchPlaceholder"
+            />
+            <select v-model="filterStatus" class="filter-control">
+                <option value="all">{{ extraLabels.allStatuses }}</option>
+                <option value="unfinished">{{ extraLabels.unfinished }}</option>
+                <option value="almostDone">{{ extraLabels.almostDone }}</option>
+                <option value="finished">{{ extraLabels.finished }}</option>
+            </select>
+            <select v-model="filterPeriod" class="filter-control">
+                <option value="all">{{ extraLabels.allPeriods }}</option>
+                <option value="7">{{ extraLabels.last7Days }}</option>
+                <option value="30">{{ extraLabels.last30Days }}</option>
+                <option value="365">{{ extraLabels.lastYear }}</option>
+            </select>
+            <select v-model="filterTag" class="filter-control">
+                <option value="">{{ extraLabels.allTags }}</option>
+                <option v-for="tag in tagOptions" :key="tag" :value="tag">{{ tag }}</option>
+            </select>
+            <span class="filter-count">{{ formatItemCount(filteredLiteratureRecords.length) }}</span>
+            <button type="button" class="filter-button" @click="resetFilters">{{ extraLabels.resetFilters }}</button>
+            <button type="button" class="filter-button" @click="exportRecords('json')">
+                {{ extraLabels.exportJSON }}
+            </button>
+            <button type="button" class="filter-button primary" @click="exportRecords('csv')">
+                {{ extraLabels.exportCSV }}
+            </button>
+        </section>
+
         <section class="summary-overview">
             <article class="progress-card">
                 <TProgress theme="circle" size="medium" :percentage="overallProgress" />
@@ -607,7 +671,7 @@ export default {
                 <h2>{{ locale.chartTitle.dateTime }}</h2>
                 <span>{{ locale.totalTime }}: {{ totalTimeLabel }}</span>
             </div>
-            <Skyline />
+            <Skyline :histories="filteredHistories" />
         </section>
 
         <section class="chart-grid">
@@ -768,7 +832,7 @@ export default {
                 <div v-if="tagInvestmentStats.length" class="tag-list">
                     <div v-for="tag in tagInvestmentStats" :key="tag.name" class="tag-item">
                         <div class="preference-row">
-                            <span>{{ tag.name }} · {{ tag.count }} {{ locale.itemsCount }}</span>
+                            <span>{{ tag.name }} · {{ formatItemCount(tag.count, true) }}</span>
                             <b>{{ formatTime(tag.totalS) }}</b>
                         </div>
                         <t-progress theme="line" size="small" :percentage="tag.percent" />
@@ -782,7 +846,7 @@ export default {
             <div class="panel-header literature-header">
                 <div>
                     <h2>{{ literatureLabels.title }}</h2>
-                    <span>{{ sortedLiteratureRecords.length }} {{ locale.itemsCount }}</span>
+                    <span>{{ formatItemCount(sortedLiteratureRecords.length) }}</span>
                 </div>
                 <t-radio-group v-model="literatureSortMode" variant="default-filled" size="small">
                     <t-radio-button value="latest">{{ literatureLabels.latest }} ↓</t-radio-button>
@@ -880,6 +944,60 @@ export default {
     gap: 12px;
     min-height: 100vh;
     padding: 12px;
+}
+
+.filter-bar {
+    align-items: center;
+    background: var(--td-bg-color-container);
+    border: 1px solid var(--td-border-level-1-color);
+    border-radius: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+}
+
+.filter-search,
+.filter-control,
+.filter-button {
+    background: var(--td-bg-color-container);
+    border: 1px solid var(--td-border-level-2-color);
+    border-radius: 6px;
+    box-sizing: border-box;
+    color: var(--td-text-color-primary);
+    font: inherit;
+    height: 32px;
+    padding: 0 10px;
+}
+
+.filter-search {
+    flex: 1 1 220px;
+    min-width: 160px;
+}
+
+.filter-control {
+    max-width: 180px;
+}
+
+.filter-button {
+    cursor: pointer;
+}
+
+.filter-button:hover {
+    background: var(--td-bg-color-container-hover);
+}
+
+.filter-button.primary {
+    background: var(--td-brand-color);
+    border-color: var(--td-brand-color);
+    color: var(--td-text-color-anti);
+}
+
+.filter-count {
+    color: var(--td-text-color-secondary);
+    font-size: 12px;
+    margin-left: auto;
+    white-space: nowrap;
 }
 
 .progress-card,
@@ -1356,6 +1474,21 @@ export default {
 
     .summary-overview {
         grid-template-columns: 1fr;
+    }
+
+    .filter-bar {
+        align-items: stretch;
+    }
+
+    .filter-search,
+    .filter-control,
+    .filter-button {
+        max-width: none;
+        width: 100%;
+    }
+
+    .filter-count {
+        margin-left: 0;
     }
 
     .progress-card {

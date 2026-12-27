@@ -1,6 +1,6 @@
 {
     "name": "chartero",
-    "version": "3.0.0",
+    "version": "3.0.1",
     "type": "module",
     "config": {
         "addonName": "Chartero",
@@ -59,7 +59,7 @@
         "typecheck:worker": "tsc -p src/worker/tsconfig.json --noEmit",
         "prepare": "husky",
         "git-modules": "git submodule update --init --recursive",
-        "test": "tsx tools/history-kernel.test.ts"
+        "test": "tsx tools/history-kernel.test.ts && tsx tools/overview-data.test.ts && tsx tools/locale.test.ts"
     },
     "repository": {
         "type": "git",

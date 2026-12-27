@@ -84,7 +84,9 @@ const commands = [
         label: '当前分类',
         hint: '左侧选中 collection/search',
         expression: `(() => {
-  const row = ZoteroPane.getCollectionTreeRow();
+  const row = typeof ZoteroPane.getCollectionTreeRows == 'function'
+    ? ZoteroPane.getCollectionTreeRows()[0]
+    : ZoteroPane.getCollectionTreeRow();
   const ref = row?.ref;
   return {
     type: row?.type,
@@ -158,7 +160,9 @@ export default {
             }
         },
         copyOutput() {
-            const output = this.entries.map(entry => `[${entry.time}] ${entry.expression}\n${entry.output}`).join('\n\n');
+            const output = this.entries
+                .map(entry => `[${entry.time}] ${entry.expression}\n${entry.output}`)
+                .join('\n\n');
             navigator.clipboard?.writeText(output);
         },
         clearEntries() {

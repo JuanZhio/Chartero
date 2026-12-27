@@ -6,7 +6,7 @@ import {
     isSnapshotViewState,
     type ReaderActivityState,
 } from './adapter';
-import { AttachmentRecord } from './data';
+import { AttachmentRecord, parseHistoryNoteContent } from './data';
 import { recordPagePeriod, recordScrollProgress } from './storage';
 
 const MAIN_ITEM_URL = 'https://github.com/JuanZhio/Chartero';
@@ -96,13 +96,17 @@ export default class ReadingHistory extends ManagerTool {
             this.log(`${lib.name}读取到${mainItem.getNotes().length}条记录。`);
 
             await mapLimit(mainItem.getNotes(), HISTORY_LOAD_CONCURRENCY, async noteID => {
-                const noteItem = (await Zotero.Items.getAsync(noteID)) as Zotero.Item;
-                await noteItem.loadDataType('note'); // 等待笔记数据库加载
-                const his = this.parseNote(noteItem);
-                if (his) {
-                    // 缓存解析出的记录
-                    const id = Zotero.Items.getIDFromLibraryAndKey(libID, his.key);
-                    id && this._cached.set(id, { note: noteItem, ...his });
+                try {
+                    const noteItem = (await Zotero.Items.getAsync(noteID)) as Zotero.Item;
+                    await noteItem.loadDataType('note'); // 等待笔记数据库加载
+                    const his = this.parseNote(noteItem);
+                    if (his) {
+                        // 缓存解析出的记录
+                        const id = Zotero.Items.getIDFromLibraryAndKey(libID, his.key);
+                        id && this._cached.set(id, { note: noteItem, ...his });
+                    }
+                } catch (error) {
+                    this.log(`Failed to load history note ${noteID}`, error);
                 }
             });
         };
@@ -188,7 +192,16 @@ export default class ReadingHistory extends ManagerTool {
             addon.log('记录被阻塞！');
             return;
         }
-        this._activeReader = Zotero.Reader._readers.find(r => r._iframeWindow?.document.hasFocus()); // refresh activated reader
+        const focusedWindow = Zotero.getMainWindows().find(win => win.document.hasFocus()),
+            selectedReader = focusedWindow
+                ? Zotero.Reader.getByTabID(focusedWindow.Zotero_Tabs.selectedID)
+                : undefined,
+            readers = (
+                Zotero.Reader as typeof Zotero.Reader & {
+                    _readers?: _ZoteroTypes.ReaderInstance[];
+                }
+            )._readers;
+        this._activeReader = selectedReader ?? readers?.find(r => r._iframeWindow?.document.hasFocus());
         const now = Date.now();
         if (!this._activeReader?.itemID) {
             this.resetRecordClock();
@@ -349,24 +362,8 @@ export default class ReadingHistory extends ManagerTool {
      * @returns record是一个AttachmentRecord实例，key是PDF条目的key
      */
     parseNote(noteItem: Zotero.Item): HistoryAtt | null {
-        const note = noteItem.note,
-            [header, data] = note.split('\n'), // 第一行是标题，第二行是数据
-            [sign, key] = header.split('#');
-
-        if (sign != packageName || key?.length < 1) return null;
-        let json = {};
-        try {
-            json = JSON.parse(data);
-        } catch (error) {
-            if (error instanceof SyntaxError) {
-                data.replace(/<\/?\w+>/g, ''); // TODO: 考虑更复杂的情况
-                json = JSON.parse(data);
-            } else {
-                this.log(error);
-                return null;
-            }
-        }
-        return { record: new AttachmentRecord(json), key };
+        const parsed = parseHistoryNoteContent(noteItem.note, packageName);
+        return parsed ? { record: new AttachmentRecord(parsed.data), key: parsed.key } : null;
     }
 
     /**
@@ -375,6 +372,7 @@ export default class ReadingHistory extends ManagerTool {
      * @returns 与参数一样
      */
     private record(history: AttachmentRecord, elapsedSeconds: number, timestamp: number) {
+        if (!this._activeReader?._state) return;
         const recordPage = (stats: _ZoteroTypes.Reader.ViewStats) => {
                 if (typeof stats?.pageIndex != 'number') {
                     addon.log('Recording failed!', stats);

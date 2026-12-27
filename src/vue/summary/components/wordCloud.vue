@@ -10,7 +10,7 @@ import { compileExcludedTagPatterns, getExcludedTagIDs, isTagExcluded } from '$/
 import { toTimeString } from '$/utils';
 
 const Zotero = addon.getGlobal('Zotero');
-const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+const segmenter = new Intl.Segmenter(Zotero.locale || navigator.language, { granularity: 'word' });
 const stopWordSet = new Set(Object.values(StopWords).flat());
 
 export default {

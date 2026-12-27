@@ -2,7 +2,6 @@ import { wait } from 'zotero-plugin-toolkit';
 import { config } from '../../package.json';
 import addItemColumns from './modules/columns';
 import { addDebugMenu } from './modules/debug';
-import { G } from './modules/global';
 import {
     hideDeleteMenuForHistory,
     initReaderAlert,
@@ -15,7 +14,27 @@ import initPrefsPane from './modules/prefs';
 import { registerPanels, renderSummaryPanel, updateDashboard } from './modules/sidebar';
 import { DebuggerBackend, ICON_URL } from './modules/utils';
 
-const renderSummaryPanelDebounced = Zotero.Utilities.debounce(renderSummaryPanel, 333);
+interface ItemsViewLike {
+    onSelect: {
+        addListener(listener: () => void): void;
+        removeListener(listener: () => void): void;
+    };
+    getSelectedItems?(asIDs: true): number[];
+    getSortedItems?(asIDs: true): number[];
+    viewMode?: string;
+}
+
+interface LibraryViewLike {
+    itemsView?: ItemsViewLike;
+    getElement?(id: string): Element | null;
+}
+
+const libraryViewListeners = new Map<object, { itemsView: ItemsViewLike; listener: () => void }>(),
+    renderSummaryPanelDebounced = Zotero.Utilities.debounce(
+        (ids: number[], win?: _ZoteroTypes.MainWindow, libraryView?: LibraryViewLike) =>
+            renderSummaryPanel(ids, win, libraryView),
+        333,
+    );
 
 export function onAddonLoad() {
     addon.log('Initializing Chartero addon...');
@@ -24,6 +43,7 @@ export function onAddonLoad() {
     Zotero.PreferencePanes.register({
         pluginID: config.addonID,
         src: rootURI + 'content/preferences.xhtml',
+        scripts: [rootURI + 'content/preferences.js'],
         stylesheets: [rootURI + 'content/preferences.css'],
         image: rootURI + 'content/icons/icon32.png',
         helpURL: addon.locale.helpURL,
@@ -38,9 +58,12 @@ export function onAddonLoad() {
         addon.history.register(addon.getPref('scanPeriod'));
     }, 'scanPeriod');
     const notifyExcludedTagRulesChanged = () => {
-        const summaryFrame = G('document').getElementById('chartero-summary-iframe'),
-            summaryWin = (summaryFrame as HTMLIFrameElement)?.contentWindow;
-        summaryWin?.postMessage('updateExcludedTags');
+        for (const win of Zotero.getMainWindows())
+            (
+                win.document.querySelectorAll(
+                    'iframe.chartero-summary-iframe',
+                ) as NodeListOf<HTMLIFrameElement>
+            ).forEach((frame: HTMLIFrameElement) => frame.contentWindow?.postMessage('updateExcludedTags'));
         addon.log('Updating excluded tag rules');
     };
     addon.addPrefsObserver(notifyExcludedTagRulesChanged, 'excludedTags');
@@ -57,7 +80,12 @@ export function onAddonLoad() {
     registerPanels();
 
     Zotero.Reader.registerEventListener('renderToolbar', e => onOpenReader(e.reader), config.addonID);
-    Zotero.Reader._readers.forEach(onOpenReader);
+    const existingReaders = (
+        Zotero.Reader as typeof Zotero.Reader & {
+            _readers?: _ZoteroTypes.ReaderInstance[];
+        }
+    )._readers;
+    existingReaders?.forEach(reader => void onOpenReader(reader));
 
     addItemColumns();
     addon.log('Chartero initialized successfully!');
@@ -75,28 +103,102 @@ export function onMainWindowLoad(win: _ZoteroTypes.MainWindow) {
 
     (win as any).MozXULElement.insertFTLIfNeeded('chartero-prefs.ftl');
 
-    // 注册Overview菜单
-    addon.menu.register('menuView', {
-        tag: 'menuitem',
-        label: addon.locale.overview,
-        commandListener: openOverview,
-        icon: ICON_URL,
-    });
+    registerOverviewMenu(win);
     if (__dev__) addDebugMenu();
 
-    // 监听条目选择事件
-    const pane = win.ZoteroPane_Local,
-        itemsTree = win.document.getElementById('zotero-items-tree')!,
+    const pane = win.ZoteroPane_Local as typeof win.ZoteroPane_Local & {
+        libraryViews?: LibraryViewLike[];
+    };
+    if (pane.libraryViews) {
+        pane.libraryViews.forEach(libraryView => onLibraryViewLoad(win, libraryView));
+        return;
+    }
+
+    // Zotero 9/10 compatibility path. Zotero 11 uses onLibraryViewLoad.
+    const itemsTree = win.document.getElementById('zotero-items-tree'),
         observer: MutationObserver = new (win as any).MutationObserver(() => {
             if (pane.itemsView) {
                 observer.disconnect();
-                pane.itemsView.onSelect.addListener(onItemSelect);
+                onLibraryViewLoad(win, { itemsView: pane.itemsView as unknown as ItemsViewLike });
             }
         });
-    if (pane.itemsView)
-        // 主窗口加载时已经初始化
-        pane.itemsView.onSelect.addListener(onItemSelect);
-    else observer.observe(itemsTree, { childList: true });
+    if (pane.itemsView) onLibraryViewLoad(win, { itemsView: pane.itemsView as unknown as ItemsViewLike });
+    else if (itemsTree) observer.observe(itemsTree, { childList: true });
+}
+
+let overviewMenuRegistered = false;
+
+function registerOverviewMenu(win: _ZoteroTypes.MainWindow) {
+    const menuManager = (Zotero as any).MenuManager;
+    if (!overviewMenuRegistered && typeof menuManager?.registerMenu == 'function') {
+        try {
+            menuManager.registerMenu({
+                menuID: 'chartero-library-overview',
+                pluginID: config.addonID,
+                target: 'main/menubar/tools',
+                menus: [
+                    {
+                        menuType: 'menuitem',
+                        l10nID: 'chartero-overviewMenu',
+                        icon: ICON_URL,
+                        onCommand: (_event: Event, context: any) => {
+                            const commandWindow = context?.menuElem?.ownerDocument?.defaultView;
+                            openOverview(commandWindow ?? Zotero.getMainWindow());
+                        },
+                    },
+                ],
+            });
+            overviewMenuRegistered = true;
+            return;
+        } catch (error) {
+            addon.log('Unable to register Library Overview with Zotero.MenuManager', error);
+        }
+    }
+    if (overviewMenuRegistered) return;
+
+    const doc = win.document,
+        menuID = 'chartero-menu-library-overview';
+    if (doc.getElementById(menuID)) return;
+
+    // Zotero 11 no longer exposes the old View menu in all layouts. Prefer Tools,
+    // while retaining the View popup as a compatibility fallback for older versions.
+    const popup = doc.querySelector(
+        '#menu_ToolsPopup, #menu_toolsPopup, #menu_viewPopup',
+    ) as XUL.MenuPopup | null;
+    if (!popup) {
+        addon.log('Unable to register Library Overview: no supported main-menu popup was found');
+        return;
+    }
+
+    const result = addon.menu.register(popup, {
+        tag: 'menuitem',
+        id: menuID,
+        label: addon.locale.overview,
+        commandListener: () => openOverview(win),
+        icon: ICON_URL,
+    });
+    if (result === false) addon.log('Unable to register Library Overview menu item');
+}
+
+export function onLibraryViewLoad(win: _ZoteroTypes.MainWindow, view: object) {
+    if (libraryViewListeners.has(view)) return;
+    const libraryView = view as LibraryViewLike,
+        itemsView = libraryView.itemsView;
+    if (!itemsView) return;
+    const listener = () => void onItemSelect(win, libraryView);
+    itemsView.onSelect.addListener(listener);
+    libraryViewListeners.set(view, { itemsView, listener });
+}
+
+export function onLibraryViewUnload(view: object) {
+    const registered = libraryViewListeners.get(view);
+    if (!registered) return;
+    registered.itemsView.onSelect.removeListener(registered.listener);
+    libraryViewListeners.delete(view);
+}
+
+export function unregisterLibraryViewListeners() {
+    for (const [view] of libraryViewListeners) onLibraryViewUnload(view);
 }
 
 export function openReport() {
@@ -108,8 +210,8 @@ export function openReport() {
     });
 }
 
-export function openOverview() {
-    const Zotero_Tabs = Zotero.getMainWindow().Zotero_Tabs;
+export function openOverview(win: _ZoteroTypes.MainWindow = Zotero.getMainWindow()) {
+    const Zotero_Tabs = win.Zotero_Tabs;
     if (addon.overviewTabID) {
         Zotero_Tabs.select(addon.overviewTabID);
         return;
@@ -151,63 +253,34 @@ export function openOverview() {
 
 export function onHistoryRecord(reader: _ZoteroTypes.ReaderInstance) {
     updateDashboard(reader.itemID);
-    // if (__dev__) window.console.time('updateMinimap');
-    updateMinimap(reader);
-    // if (__dev__) window.console.timeEnd('updateMinimap');
+    try {
+        updateMinimap(reader);
+    } catch (error) {
+        addon.log('Unable to update reader minimap', error);
+    }
 }
 
-async function renderLibrarySummary(libraryID: number) {
-    const count = (await Zotero.DB.valueQueryAsync(
-        'SELECT COUNT(*) FROM items I ' +
-            'WHERE libraryID=? ' +
-            'AND itemID NOT IN (SELECT itemID FROM deletedItems) ' +
-            'AND itemID NOT IN (SELECT itemID FROM itemNotes) ' +
-            'AND itemID NOT IN (SELECT itemID FROM itemAttachments)',
-        [libraryID],
-    )) as number;
-    if (count > addon.getPref('maxSummaryItems')) return;
-    renderSummaryPanelDebounced(await Zotero.Items.getAllIDs(libraryID));
-}
+export async function onItemSelect(
+    win: _ZoteroTypes.MainWindow = Zotero.getMainWindow(),
+    libraryView?: LibraryViewLike,
+) {
+    const tabs = win.Zotero_Tabs as typeof win.Zotero_Tabs & { selectedIsLibrary?: boolean };
+    if (!(tabs.selectedIsLibrary ?? tabs.selectedType == 'library')) return;
 
-export async function onItemSelect() {
-    // 仅用户操作GUI时响应
-    if (Zotero.getMainWindow().Zotero_Tabs.selectedType != 'library') return;
-    const ZoteroPane = Zotero.getActiveZoteroPane(),
-        items = ZoteroPane.getSelectedItems(true),
-        dashboard = Zotero.getMainWindow().document.querySelector(
-            '#zotero-view-tabbox .chartero-dashboard',
-        ) as HTMLIFrameElement;
-    // 当前处于侧边栏标签页
-    if ('duplicates' == ZoteroPane.getCollectionTreeRow()?.type || !items.length) {
-        // 当前选择整个分类
-        const row = ZoteroPane.getCollectionTreeRow();
-        addon.log('selected summary: ', row?.type);
-        switch (row?.type) {
-            case 'collection':
-                renderSummaryPanelDebounced((row?.ref as Zotero.Collection).getChildItems(true));
-                break;
-            case 'search':
-            case 'unfiled':
-                renderSummaryPanelDebounced(await (row?.ref as Zotero.Search).search());
-                break;
-            case 'library':
-            case 'group':
-                // case 'feed':
-                renderLibrarySummary((row.ref as Zotero.DataObject).libraryID);
-                break;
-
-            case 'trash':
-            case 'duplicates':
-            case 'publications':
-            default:
-                break;
-        }
-    } else if (items.length == 1) {
-        const item = Zotero.Items.get(items[0]);
-        if (item.isRegularItem())
-            // 只有常规条目才有仪表盘
-            dashboard?.contentWindow?.postMessage({ id: items[0] }, '*');
-    } else renderSummaryPanelDebounced(items); // 当前选择多个条目
+    const pane = win.ZoteroPane_Local,
+        itemsView = libraryView?.itemsView ?? (pane.itemsView as unknown as ItemsViewLike | null),
+        items = itemsView?.getSelectedItems?.(true) ?? pane.getSelectedItems(true),
+        context = [win, libraryView] as const;
+    if (!items.length) {
+        const unsupportedViews = new Set(['trash', 'duplicates', 'publications', 'feed']);
+        renderSummaryPanelDebounced(
+            itemsView?.viewMode && unsupportedViews.has(itemsView.viewMode)
+                ? []
+                : (itemsView?.getSortedItems?.(true) ?? pane.getSortedItems(true)),
+            ...context,
+        );
+    } else if (items.length == 1) renderSummaryPanelDebounced([], ...context);
+    else renderSummaryPanelDebounced(items, ...context);
 }
 
 export async function onNotify(
@@ -225,7 +298,18 @@ export async function onNotify(
 
 export async function onOpenReader(reader: _ZoteroTypes.ReaderInstance) {
     await wait.waitForReader(reader);
-    if (addon.getPref('enableAllImages')) addImagesPanelForReader(reader);
-    if (addon.getPref('enableMinimap')) mountMinimap(reader);
-    if (addon.getPref('enableReaderAlert')) initReaderAlert(reader._iframe?.contentDocument);
+    try {
+        if (addon.getPref('enableAllImages')) await addImagesPanelForReader(reader);
+    } catch (error) {
+        addon.log('Image panel is unavailable for this Zotero reader', error);
+    }
+    try {
+        if (addon.getPref('enableMinimap')) mountMinimap(reader);
+    } catch (error) {
+        addon.log('Minimap is unavailable for this Zotero reader', error);
+    }
+    if (addon.getPref('enableReaderAlert')) {
+        const doc = reader._iframe?.contentDocument ?? reader._iframeWindow?.document;
+        if (doc) initReaderAlert(doc);
+    }
 }

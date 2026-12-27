@@ -33,7 +33,13 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
         // Zotero_Tabs: window.Zotero_Tabs,
     };
     try {
-        Services.scriptloader.loadSubScript(rootURI + 'content/__addonName__.js', ctx);
+        const scriptURL = rootURI + 'content/__addonName__.js';
+        if (Services.scriptloader.loadSubScriptWithOptions)
+            Services.scriptloader.loadSubScriptWithOptions(scriptURL, {
+                target: ctx,
+                allowUnsafeURL: true,
+            });
+        else Services.scriptloader.loadSubScript(scriptURL, ctx);
     } catch (error) {
         window.console.debug(error);
     }
@@ -46,6 +52,14 @@ async function onMainWindowLoad({ window }, reason) {
 
 async function onMainWindowUnload({ window }, reason) {
     window.document.querySelector('[href="chartero-prefs.ftl"]')?.remove();
+}
+
+async function onLibraryViewLoad({ window, libraryView }, reason) {
+    addon.initLibraryView(window, libraryView);
+}
+
+async function onLibraryViewUnload({ window, libraryView }, reason) {
+    addon.unloadLibraryView(libraryView);
 }
 
 async function shutdown({ id, version, resourceURI, rootURI }, reason) {

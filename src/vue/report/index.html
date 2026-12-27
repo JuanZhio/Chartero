@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="und">
 
 <head>
   <meta charset="UTF-8">
@@ -14,11 +14,13 @@
     import 'tdesign-vue-next/es/style/index.css';
     import 'highcharts/css/highcharts.css';
     import '@highcharts/dashboards/css/dashboards.css';
+
     addEventListener('message', e => {
       console.debug(e.data);
       if (e.data != 'ready')
         return;
       window.Zotero = addon.getGlobal('Zotero');
+      document.documentElement.lang = window.Zotero.locale || navigator.language;
       createApp(App).mount('#app');
     });
   </script>

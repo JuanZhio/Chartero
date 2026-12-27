@@ -1,5 +1,5 @@
-import { config, version } from '../../../package.json';
 import { ClipboardHelper } from 'zotero-plugin-toolkit';
+import { config, version } from '../../../package.json';
 import { ICON_URL } from './utils';
 
 export function addDebugMenu() {
@@ -23,7 +23,7 @@ export function addDebugMenu() {
         tag: 'menuitem',
         label: '输出到控制台',
         icon: ICON_URL,
-        commandListener: () => addon.log(Zotero.getActiveZoteroPane().getCollectionTreeRow()?.ref),
+        commandListener: () => addon.log(getSelectedCollectionRows().map(row => row.ref)),
     });
     addon.menu.register('collection', {
         tag: 'menuitem',
@@ -199,8 +199,8 @@ function getSelectedItemsInfo() {
 
 function getCollectionInfo() {
     try {
-        const row = Zotero.getActiveZoteroPane().getCollectionTreeRow(),
-            ref = row?.ref as (Zotero.Collection | Zotero.Search | Zotero.Library | undefined);
+        const row = getSelectedCollectionRows()[0],
+            ref = row?.ref as Zotero.Collection | Zotero.Search | Zotero.Library | undefined;
         return {
             type: row?.type,
             id: (ref as any)?.id,
@@ -212,6 +212,14 @@ function getCollectionInfo() {
         Zotero.logError(toError(error));
         return null;
     }
+}
+
+function getSelectedCollectionRows(): Array<{ type?: string; ref?: unknown }> {
+    const pane = Zotero.getActiveZoteroPane(),
+        getRows = (pane as any).getCollectionTreeRows;
+    if (typeof getRows == 'function') return getRows.call(pane);
+    const row = pane.getCollectionTreeRow();
+    return row ? [row as unknown as { type?: string; ref?: unknown }] : [];
 }
 
 function itemInfo(item: Zotero.Item | null | undefined) {

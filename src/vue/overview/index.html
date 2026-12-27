@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="und">
 
 <head>
   <meta charset="UTF-8">
@@ -29,6 +29,7 @@
 
     async function mountCharteroOverview() {
       const charteroAddon = await waitForAddon();
+      document.documentElement.lang = charteroAddon.getGlobal('Zotero').locale || navigator.language;
       await charteroAddon.history?.waitUntilLoaded?.();
       const [{ createApp }, { default: App }] = await Promise.all([
         import('vue'),

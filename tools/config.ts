@@ -1,15 +1,15 @@
-import fs from 'fs';
-import path from 'path';
 import { execFileSync } from 'child_process';
-import lodash from 'lodash';
-import { build } from 'vite';
-import { Config } from 'zotero-plugin-scaffold';
+import type { BuildOptions } from 'esbuild';
 //@ts-expect-error no types
 import svg from 'esbuild-plugin-svg';
 import { sassPlugin } from 'esbuild-sass-plugin';
-import pkg from '../package.json' with { type: 'json' };
-import type { BuildOptions } from 'esbuild';
+import fs from 'fs';
+import lodash from 'lodash';
+import path from 'path';
 import type { AliasOptions, InlineConfig } from 'vite';
+import { build } from 'vite';
+import { Config } from 'zotero-plugin-scaffold';
+import pkg from '../package.json' with { type: 'json' };
 
 const buildDir = 'build';
 
@@ -124,8 +124,8 @@ function getVersionChangeCount(version: string) {
 }
 
 function patchLocaleStrings() {
-    const standard = JSON.parse(fs.readFileSync('addon/locale/zh-CN/chartero.json', { encoding: 'utf-8' }));
-    for (const locale of ['en-US', 'it-IT', 'ja-JP']) {
+    const standard = JSON.parse(fs.readFileSync('addon/locale/en-US/chartero.json', { encoding: 'utf-8' }));
+    for (const locale of ['it-IT', 'ja-JP', 'zh-CN']) {
         const localeFile = path.join(buildDir, `addon/locale/${locale}/chartero.json`),
             json = JSON.parse(fs.readFileSync(localeFile, { encoding: 'utf-8' })),
             merged = lodash.defaultsDeep(json, standard);
